@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -10,6 +11,10 @@ public class TongueController : MonoBehaviour
     public float maxGrappleDistance = 6f;
     public float tongueSpeed = 20f;
 
+    [Header("Grapple Settings")]
+    public float pullSpeed = 5f;
+    public float pullStopDistance = 0.5f;
+
     [Header("Detection")]
     public LayerMask grappleLayers;
 
@@ -21,11 +26,14 @@ public class TongueController : MonoBehaviour
     private bool tongueActive = false;
     private bool tongueExtending = false;
     private bool tongueRetracting = false;
+    private bool tonguePulling = false;
 
     private float currentLength = 0f;
     private float targetLength = 0f;
 
     private Transform grappleTarget;
+    private Vector2 grapplePoint;
+    private Vector2 pullDestination;
 
     private void OnEnable()
     {
@@ -37,7 +45,10 @@ public class TongueController : MonoBehaviour
         grapple.action.Disable();
 
         if (playerMovement != null)
+        {
+            playerMovement.StopExternalMovement();
             playerMovement.SetMovementLocked(false);
+        }
     }
 
     void Start()
@@ -50,22 +61,26 @@ public class TongueController : MonoBehaviour
 
     void Update()
     {
-        // Only update facing direction when the tongue isn't being used.
         if (!tongueActive)
         {
             UpdateFacingDirection();
         }
 
-        // Start a tongue extension.
         if (grapple.action.WasPressedThisFrame() && !tongueActive)
         {
             StartTongue();
         }
 
-        // Releasing the button starts retraction.
         if (grapple.action.WasReleasedThisFrame() && tongueActive)
         {
-            BeginRetract();
+            if (grappleTarget != null)
+            {
+                StartPulling();
+            }
+            else if (!tongueRetracting)
+            {
+                BeginRetract();
+            }
         }
 
         if (tongueActive)
@@ -89,6 +104,7 @@ public class TongueController : MonoBehaviour
         tongueActive = true;
         tongueExtending = true;
         tongueRetracting = false;
+        tonguePulling = false;
 
         currentLength = 0f;
         targetLength = maxGrappleDistance;
@@ -99,11 +115,21 @@ public class TongueController : MonoBehaviour
         tongue.gameObject.SetActive(true);
     }
 
+    void StartPulling()
+    {
+        tongueExtending = false;
+        tonguePulling = true;
+
+        // Stop a little before the surface of the block.
+        pullDestination = grapplePoint -
+            facingDirection * pullStopDistance;
+    }
+
     void BeginRetract()
     {
         tongueExtending = false;
+        tonguePulling = false;
         tongueRetracting = true;
-        grappleTarget = null;
     }
 
     void FinishRetract()
@@ -111,11 +137,14 @@ public class TongueController : MonoBehaviour
         tongueActive = false;
         tongueExtending = false;
         tongueRetracting = false;
+        tonguePulling = false;
 
         currentLength = 0f;
+        grappleTarget = null;
 
         tongue.gameObject.SetActive(false);
 
+        playerMovement.StopExternalMovement();
         playerMovement.SetMovementLocked(false);
     }
 
@@ -144,6 +173,8 @@ public class TongueController : MonoBehaviour
                 if (hit.collider.CompareTag("grappleable"))
                 {
                     grappleTarget = hit.transform;
+                    grapplePoint = hit.point;
+
                     Debug.Log("Grappled onto: " + grappleTarget.name);
                 }
                 else
@@ -153,15 +184,19 @@ public class TongueController : MonoBehaviour
                 }
             }
 
-            // Nothing was hit within the maximum distance.
-            if (tongueExtending && currentLength >= maxGrappleDistance)
+            if (tongueExtending &&
+                currentLength >= maxGrappleDistance)
             {
                 currentLength = maxGrappleDistance;
                 BeginRetract();
             }
         }
 
-        // Retract the tongue gradually.
+        if (tonguePulling)
+        {
+            UpdatePulling();
+        }
+
         if (tongueRetracting)
         {
             currentLength = Mathf.MoveTowards(
@@ -178,6 +213,33 @@ public class TongueController : MonoBehaviour
         }
 
         UpdateTongueVisual();
+    }
+
+    void UpdatePulling()
+    {
+        Vector2 currentPosition = transform.position;
+
+        Vector2 direction = (pullDestination - currentPosition).normalized;
+
+        float remainingDistance =
+            Vector2.Distance(currentPosition, pullDestination);
+
+        if (remainingDistance <= 0.05f)
+        {
+            playerMovement.StopExternalMovement();
+
+            tonguePulling = false;
+            BeginRetract();
+            return;
+        }
+
+        playerMovement.SetExternalVelocity(direction * pullSpeed);
+
+        // Keep the tongue connected to the grapple point.
+        currentLength = Vector2.Distance(
+            currentPosition,
+            grapplePoint
+        );
     }
 
     void UpdateTongueVisual()
